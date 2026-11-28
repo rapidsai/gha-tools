@@ -20,7 +20,7 @@ def _source_init_uv(**updates: str) -> subprocess.CompletedProcess[str]:
     names = " ".join(UV_NAMES)
     command = (
         f'source "{TOOLS_DIRECTORY / "rapids-init-uv"}" || exit $?\n'
-        f"for name in {names}; do printf '%s=%s\\n' \"$name\" \"${{!name-<unset>}}\"; done"
+        f'for name in {names}; do printf \'%s=%s\\n\' "$name" "${{!name-<unset>}}"; done'
     )
     return subprocess.run(  # noqa: S603 - fixed bash command with a test-controlled environment
         ["/bin/bash", "-c", command],
