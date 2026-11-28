@@ -3,17 +3,77 @@
 # Source this helper to opt in to RAPIDS uv defaults. It never installs uv.
 # Explicit UV_* settings take precedence over the pip-compatible defaults.
 #
+# Release-candidate builds (RAPIDS_RELEASE_CANDIDATE=true or RAPIDS_BUILD_TYPE=release-candidate) resolve RAPIDS
+# packages only from the train's wheelhouse, as pip does there: they need find-links, get no default nightly index,
+# and refuse any public RAPIDS index.
+#
 
-if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
-    export UV_CONSTRAINT="${UV_CONSTRAINT:-${PIP_CONSTRAINT}}"
+_rapids_init_uv_fail() {
+    echo "rapids-init-uv: $*" >&2
+    return 1
+}
+
+_rapids_init_uv() {
+    local candidate=false
+    if [[ "${RAPIDS_RELEASE_CANDIDATE:-}" == "true" || "${RAPIDS_BUILD_TYPE:-}" == "release-candidate" ]]; then
+        candidate=true
+    fi
+
+    # pip separates find-links locations with whitespace; uv separates them with commas.
+    local find_links="${UV_FIND_LINKS:-}"
+    if [[ -z "${find_links}" && -n "${PIP_FIND_LINKS:-}" ]]; then
+        local -a locations
+        read -r -a locations <<<"${PIP_FIND_LINKS}"
+        local location
+        for location in "${locations[@]}"; do
+            if [[ "${location}" == *,* ]]; then
+                _rapids_init_uv_fail "PIP_FIND_LINKS location ${location} contains a comma, which uv cannot represent"
+                return 1
+            fi
+        done
+        find_links="$(IFS=,; echo "${locations[*]}")"
+    fi
+    if [[ "${candidate}" == "true" && -z "${find_links}" ]]; then
+        _rapids_init_uv_fail "candidate wheel builds need PIP_FIND_LINKS or UV_FIND_LINKS to name the train's wheelhouse"
+        return 1
+    fi
+
+    # uv ignores pip.conf and PIP_* settings, including the runner's proxy URL.
+    local index_url="${UV_INDEX_URL:-${PIP_INDEX_URL:-https://pypi.org/simple}}"
+    local extra_index_url="${UV_EXTRA_INDEX_URL:-${PIP_EXTRA_INDEX_URL:-}}"
+    if [[ -z "${extra_index_url}" && "${candidate}" != "true" ]]; then
+        extra_index_url="${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL:-https://pypi.anaconda.org}/rapidsai-wheels-nightly/simple"
+    fi
+    if [[ "${candidate}" == "true" && "${index_url} ${extra_index_url}" =~ rapidsai-wheels ]]; then
+        _rapids_init_uv_fail "candidate wheel builds must not use a public RAPIDS wheel index (${index_url} ${extra_index_url})"
+        return 1
+    fi
+
+    if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
+        export UV_CONSTRAINT="${UV_CONSTRAINT:-${PIP_CONSTRAINT}}"
+    fi
+    if [[ -n "${find_links}" ]]; then
+        export UV_FIND_LINKS="${find_links}"
+    fi
+    export UV_INDEX_URL="${index_url}"
+    if [[ -n "${extra_index_url}" ]]; then
+        export UV_EXTRA_INDEX_URL="${extra_index_url}"
+    fi
+    # Match pip's version selection across all configured indexes.
+    export UV_INDEX_STRATEGY="${UV_INDEX_STRATEGY:-unsafe-best-match}"
+    export UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-10}"
+    export UV_CACHE_DIR="${UV_CACHE_DIR:-${GITHUB_WORKSPACE:-${PWD}}/.cache/uv}"
+    # Isolated build environments and the cache may reside on different filesystems.
+    export UV_LINK_MODE="${UV_LINK_MODE:-copy}"
+}
+
+_rapids_init_uv
+_rapids_init_uv_status=$?
+unset -f _rapids_init_uv _rapids_init_uv_fail
+if [[ "${_rapids_init_uv_status}" -ne 0 ]]; then
+    unset _rapids_init_uv_status
+    # The exit is reached only when this helper is executed instead of sourced.
+    # shellcheck disable=SC2317
+    return 1 2>/dev/null || exit 1
 fi
-
-# uv ignores pip.conf and PIP_* settings, including the runner's proxy URL.
-export UV_INDEX_URL="${UV_INDEX_URL:-${PIP_INDEX_URL:-https://pypi.org/simple}}"
-export UV_EXTRA_INDEX_URL="${UV_EXTRA_INDEX_URL:-${PIP_EXTRA_INDEX_URL:-${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL:-https://pypi.anaconda.org}/rapidsai-wheels-nightly/simple}}"
-# Match pip's version selection across all configured indexes.
-export UV_INDEX_STRATEGY="${UV_INDEX_STRATEGY:-unsafe-best-match}"
-export UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-10}"
-export UV_CACHE_DIR="${UV_CACHE_DIR:-${GITHUB_WORKSPACE:-${PWD}}/.cache/uv}"
-# Isolated build environments and the cache may reside on different filesystems.
-export UV_LINK_MODE="${UV_LINK_MODE:-copy}"
+unset _rapids_init_uv_status
