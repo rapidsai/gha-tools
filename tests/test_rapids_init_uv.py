@@ -104,3 +104,22 @@ def test_explicit_uv_find_links_wins():
     )
 
     assert exported["UV_FIND_LINKS"] == "/chosen"
+
+
+@pytest.mark.parametrize(
+    "find_links",
+    ["/w/wheelhouse\n/w/extra", "/w/wheelhouse\n\n  /w/extra\n", "/w/wheelhouse /w/extra\n/w/third\t/w/fourth"],
+)
+def test_find_links_split_on_any_whitespace_including_newlines(find_links):
+    # `read -r -a` consumed one line, so every location after the first newline was silently dropped.
+    exported = _exported(_source_init_uv(RAPIDS_RELEASE_CANDIDATE="true", PIP_FIND_LINKS=find_links))
+
+    assert exported["UV_FIND_LINKS"] == ",".join(find_links.split())
+
+
+def test_find_links_comma_on_a_later_line_is_refused():
+    result = _source_init_uv(RAPIDS_RELEASE_CANDIDATE="true", PIP_FIND_LINKS="/w/wheelhouse\n/w/ex,tra")
+
+    assert result.returncode != 0
+    assert "/w/ex,tra contains a comma" in result.stderr
+    assert result.stdout == ""

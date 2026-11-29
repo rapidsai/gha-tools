@@ -29,7 +29,9 @@ _rapids_init_uv() {
     local find_links="${UV_FIND_LINKS:-}"
     if [[ -z "${find_links}" && -n "${PIP_FIND_LINKS:-}" ]]; then
         local -a locations
-        read -r -a locations <<<"${PIP_FIND_LINKS}"
+        # -d '' reads past newlines (read exits non-zero at end of input, which is expected); the default IFS then
+        # splits on spaces, tabs and newlines.
+        read -r -d '' -a locations <<<"${PIP_FIND_LINKS}" || true
         local location
         for location in "${locations[@]}"; do
             if [[ "${location}" == *,* ]]; then
