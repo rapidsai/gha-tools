@@ -29,22 +29,29 @@ PIP_CACHE_DIR="${PIP_CACHE_DIR:-${GITHUB_WORKSPACE:-${PWD}}/.cache/pip}"
 mkdir -p "${PIP_CACHE_DIR}"
 export PIP_CACHE_DIR
 
-# activate NVIDIA-hosted proxy cache(s)
-if [[ -n "${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL:-}" ]]; then
-    # Release-candidate builds take RAPIDS wheels only from the train's wheelhouse, so they must not be pointed at the
-    # nightly wheel index. Status 0 is a candidate, 1 is not; anything else is an invalid RAPIDS_RELEASE_CANDIDATE.
-    _rapids_init_pip_status=0
-    _rapids_init_pip_message="$(rapids-is-release-candidate 2>&1)" || _rapids_init_pip_status=$?
-    if [[ "${_rapids_init_pip_status}" -gt 1 ]]; then
-        echo "rapids-init-pip: ${_rapids_init_pip_message}" >&2
-        unset _rapids_init_pip_status _rapids_init_pip_message
-        # The exit is reached only when this helper is executed instead of sourced.
-        # shellcheck disable=SC2317
-        return 1 2>/dev/null || exit 1
-    fi
-    if [[ "${_rapids_init_pip_status}" -eq 1 ]]; then
-        # NOTE: this intentionally overwrites 'extra-index-url' in 'pip.conf' that comes installed in CI images
-        pip config --global set global.extra-index-url "${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL}/rapidsai-wheels-nightly/simple"
-    fi
+# Release-candidate builds take RAPIDS wheels only from the train's wheelhouse. Status 0 is a candidate, 1 is not;
+# anything else is an invalid RAPIDS_RELEASE_CANDIDATE, which must stop the build whether or not a proxy is set.
+_rapids_init_pip_status=0
+_rapids_init_pip_message="$(rapids-is-release-candidate 2>&1)" || _rapids_init_pip_status=$?
+if [[ "${_rapids_init_pip_status}" -gt 1 ]]; then
+    echo "rapids-init-pip: ${_rapids_init_pip_message}" >&2
     unset _rapids_init_pip_status _rapids_init_pip_message
+    # The exit is reached only when this helper is executed instead of sourced.
+    # shellcheck disable=SC2317
+    return 1 2>/dev/null || exit 1
 fi
+
+if [[ "${_rapids_init_pip_status}" -eq 0 ]]; then
+    # CI images ship the nightly wheel index as 'extra-index-url' in 'pip.conf'. Leaving it there would let a
+    # candidate build fall back to a public nightly wheel, so it is removed; any other extra index is kept.
+    _rapids_init_pip_index="$(pip config --global get global.extra-index-url 2>/dev/null)" || _rapids_init_pip_index=""
+    if [[ "${_rapids_init_pip_index}" == *rapidsai-wheels* ]]; then
+        pip config --global unset global.extra-index-url
+    fi
+    unset _rapids_init_pip_index
+elif [[ -n "${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL:-}" ]]; then
+    # activate NVIDIA-hosted proxy cache(s)
+    # NOTE: this intentionally overwrites 'extra-index-url' in 'pip.conf' that comes installed in CI images
+    pip config --global set global.extra-index-url "${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL}/rapidsai-wheels-nightly/simple"
+fi
+unset _rapids_init_pip_status _rapids_init_pip_message
