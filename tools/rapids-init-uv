@@ -14,9 +14,15 @@ _rapids_init_uv_fail() {
 }
 
 _rapids_init_uv() {
-    local candidate=false
-    if [[ "${RAPIDS_RELEASE_CANDIDATE:-}" == "true" || "${RAPIDS_BUILD_TYPE:-}" == "release-candidate" ]]; then
+    # Status 0 is a candidate, 1 is not; anything else is an invalid RAPIDS_RELEASE_CANDIDATE, which must stop the build
+    # rather than silently become a nightly one.
+    local candidate=false candidate_status=0 candidate_message
+    candidate_message="$(rapids-is-release-candidate 2>&1)" || candidate_status=$?
+    if [[ "${candidate_status}" -eq 0 ]]; then
         candidate=true
+    elif [[ "${candidate_status}" -ne 1 ]]; then
+        _rapids_init_uv_fail "${candidate_message}"
+        return 1
     fi
 
     # pip separates find-links locations with whitespace; uv separates them with commas.

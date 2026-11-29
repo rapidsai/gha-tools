@@ -38,11 +38,24 @@ RAPIDS_CHANNEL="rapidsai-nightly"
 # Candidate dependencies come only from the frozen local candidate channel and
 # conda-forge. They must not resolve from either public RAPIDS channel. Candidate workflows also run projects'
 # scripts as nightly builds marked RAPIDS_RELEASE_CANDIDATE=true.
-if [[ "${RAPIDS_BUILD_TYPE:-}" == "release-candidate" || "${RAPIDS_RELEASE_CANDIDATE:-}" == "true" ]]; then
+# Status 0 is a candidate, 1 is not; anything else is an invalid RAPIDS_RELEASE_CANDIDATE, which must stop the build
+# rather than silently become a nightly one.
+_rattler_candidate_status=0
+_rattler_candidate_message="$(rapids-is-release-candidate 2>&1)" || _rattler_candidate_status=$?
+if [[ "${_rattler_candidate_status}" -gt 1 ]]; then
+  echo "${_rattler_candidate_message}" >&2
+  unset _rattler_candidate_status _rattler_candidate_message
+  # The exit is reached only when this script is executed instead of sourced.
+  # shellcheck disable=SC2317
+  return 1 2>/dev/null || exit 1
+fi
+if [[ "${_rattler_candidate_status}" -eq 0 ]]; then
   RAPIDS_CHANNEL=""
 elif rapids-is-release-build; then
   RAPIDS_CHANNEL="rapidsai"
 fi
+
+unset _rattler_candidate_status _rattler_candidate_message
 
 CHANNEL_PRIORITY="strict"
 

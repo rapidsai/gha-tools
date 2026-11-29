@@ -1,0 +1,33 @@
+#!/bin/bash
+# Reports whether the current build is a release-candidate build, which must take RAPIDS packages only from the
+# release train's frozen candidate channel or wheelhouse and never from a public nightly source.
+#
+# A build is a candidate when RAPIDS_RELEASE_CANDIDATE=true or RAPIDS_BUILD_TYPE=release-candidate.
+#
+# Exit status:
+#   0  candidate build
+#   1  not a candidate build (RAPIDS_RELEASE_CANDIDATE is unset, empty or "false")
+#   2  RAPIDS_RELEASE_CANDIDATE holds any other value; the build type cannot be trusted, so callers must stop.
+#
+# Example:
+#    status=0
+#    rapids-is-release-candidate 2>/dev/null || status=$?
+#    if [[ "${status}" -gt 1 ]]; then echo "invalid flag" >&2; exit 1; fi
+set -e
+export RAPIDS_SCRIPT_NAME="rapids-is-release-candidate"
+
+case "${RAPIDS_RELEASE_CANDIDATE:-}" in
+  "" | false | true) ;;
+  *)
+    rapids-echo-stderr "invalid RAPIDS_RELEASE_CANDIDATE '${RAPIDS_RELEASE_CANDIDATE}': expected 'true' or 'false' (or unset)"
+    exit 2
+    ;;
+esac
+
+if [[ "${RAPIDS_RELEASE_CANDIDATE:-}" == "true" || "${RAPIDS_BUILD_TYPE:-}" == "release-candidate" ]]; then
+  rapids-echo-stderr "is release candidate"
+  exit 0
+fi
+
+rapids-echo-stderr "is not a release candidate"
+exit 1
