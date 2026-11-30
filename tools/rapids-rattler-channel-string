@@ -12,6 +12,11 @@
 #                        it is expected to hold a bash array with additional conda channels (omitting the '--channel ' prefix).
 #                        Each of these is PREPENDED to the output in `RATTLER_CHANNELS`.
 #
+# Release-candidate builds (see `rapids-is-release-candidate`) use no public RAPIDS channel. They require
+# `RAPIDS_CANDIDATE_CONDA_CHANNEL`, the train's frozen local channel that shared-actions release-candidate-dependencies
+# indexes and exports when `prepare-conda-channel` is true, and put it ahead of every other channel unless it is
+# already in `RAPIDS_PREPENDED_CONDA_CHANNELS`. Without it a candidate build would resolve from conda-forge alone.
+#
 # Usage:
 #
 #   # standard usage
@@ -49,13 +54,34 @@ if [[ "${_rattler_candidate_status}" -gt 1 ]]; then
   # shellcheck disable=SC2317
   return 1 2>/dev/null || exit 1
 fi
+_rattler_candidate_channel=""
 if [[ "${_rattler_candidate_status}" -eq 0 ]]; then
   RAPIDS_CHANNEL=""
+  _rattler_candidate_channel="${RAPIDS_CANDIDATE_CONDA_CHANNEL:-}"
+  _rattler_candidate_error=""
+  if [[ -z "${_rattler_candidate_channel}" ]]; then
+    _rattler_candidate_error="candidate builds need RAPIDS_CANDIDATE_CONDA_CHANNEL to name the train's frozen local Conda channel (shared-actions release-candidate-dependencies with prepare-conda-channel: true); without it the build would resolve from conda-forge alone"
+  else
+    _rattler_candidate_path="${_rattler_candidate_channel#file://}"
+    _rattler_candidate_path="${_rattler_candidate_path%/}"
+    # conda index always writes noarch/repodata.json; without it the channel would offer nothing.
+    if [[ "${_rattler_candidate_path}" != /* || ! -f "${_rattler_candidate_path}/noarch/repodata.json" ]]; then
+      _rattler_candidate_error="RAPIDS_CANDIDATE_CONDA_CHANNEL ${_rattler_candidate_channel} is not an indexed local Conda channel (no noarch/repodata.json)"
+    fi
+  fi
+  if [[ -n "${_rattler_candidate_error}" ]]; then
+    echo "rapids-rattler-channel-string: ${_rattler_candidate_error}" >&2
+    unset _rattler_candidate_status _rattler_candidate_message _rattler_candidate_channel _rattler_candidate_path \
+      _rattler_candidate_error
+    # The exit is reached only when this script is executed instead of sourced.
+    # shellcheck disable=SC2317
+    return 1 2>/dev/null || exit 1
+  fi
 elif rapids-is-release-build; then
   RAPIDS_CHANNEL="rapidsai"
 fi
 
-unset _rattler_candidate_status _rattler_candidate_message
+unset _rattler_candidate_status _rattler_candidate_message _rattler_candidate_error
 
 CHANNEL_PRIORITY="strict"
 
@@ -68,6 +94,20 @@ channels=()
 if [[ -n "${RAPIDS_PREPENDED_CONDA_CHANNELS:-}" ]]; then
   channels+=("${RAPIDS_PREPENDED_CONDA_CHANNELS[@]}");
 fi
+if [[ -n "${_rattler_candidate_channel}" ]]; then
+  _rattler_candidate_listed=false
+  for _rattler_channel in "${channels[@]}"; do
+    _rattler_channel="${_rattler_channel#file://}"
+    if [[ "${_rattler_channel%/}" == "${_rattler_candidate_path}" ]]; then
+      _rattler_candidate_listed=true
+    fi
+  done
+  if [[ "${_rattler_candidate_listed}" != "true" ]]; then
+    channels=("${_rattler_candidate_channel}" "${channels[@]}")
+  fi
+  unset _rattler_channel _rattler_candidate_listed
+fi
+unset _rattler_candidate_channel _rattler_candidate_path
 
 channels+=("$RAPIDS_CHANNEL" "conda-forge")
 

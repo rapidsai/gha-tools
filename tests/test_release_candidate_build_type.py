@@ -37,11 +37,15 @@ def test_release_candidate_is_a_release_build():
     ],
 )
 def test_release_candidate_rattler_channels_exclude_public_rapids_channels(tmp_path, candidate):
+    channel = tmp_path / "candidate-channel"
+    (channel / "noarch").mkdir(parents=True)
+    (channel / "noarch" / "repodata.json").write_text("{}")
     command = f'source "{TOOLS_DIRECTORY / "rapids-rattler-channel-string"}"; printf "%s\\n" "${{RATTLER_CHANNELS[*]}}"'
     result = subprocess.run(
         ["bash", "-c", command],
         env=_environment(
             **candidate,
+            RAPIDS_CANDIDATE_CONDA_CHANNEL=str(channel),
             GITHUB_REF="refs/heads/main",
             RAPIDS_CONDA_BLD_OUTPUT_DIR=str(tmp_path / "conda-output"),
         ),
@@ -50,6 +54,6 @@ def test_release_candidate_rattler_channels_exclude_public_rapids_channels(tmp_p
         check=False,
     )
 
-    assert result.returncode == 0
-    assert result.stdout.splitlines()[-1] == "--channel conda-forge"
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == f"--channel {channel} --channel conda-forge"
     assert "rapidsai" not in result.stdout
