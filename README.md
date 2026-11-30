@@ -70,7 +70,7 @@ rapids-uv-pip install -r requirements.txt
 rapids-python-build-retry --wheel --installer uv .
 ```
 
-* `rapids-init-uv`: configures RAPIDS indexes from pip/proxy settings and defaults `UV_CONSTRAINT` to `PIP_CONSTRAINT` when supplied. Explicit `UV_*` settings take precedence.
+* `rapids-init-uv`: configures RAPIDS indexes from pip/proxy settings and defaults `UV_CONSTRAINT` to `PIP_CONSTRAINT` when supplied. Explicit `UV_*` settings take precedence. In a release-candidate build it also requires a local wheelhouse (`PIP_FIND_LINKS`/`UV_FIND_LINKS`), a non-empty constraints file and `RAPIDS_RELEASE_CANDIDATE_TRAIN_FILE`, refuses `UV_INDEX`, `UV_DEFAULT_INDEX` and any index strategy but `first-index`, and puts first a local index that lists every train-owned wheel name with no files, so those packages resolve only from the wheelhouse or a `file://` constraint and otherwise fail.
 * `rapids-uv-pip`: runs `uv pip` with the current Python, honoring `--python`/`-p` and `UV_PYTHON` without setting the interpreter for later isolated builds.
 
 `UV_CACHE_DIR` defaults to `${GITHUB_WORKSPACE:-${PWD}}/.cache/uv`; use `uv cache clean` to clear it.

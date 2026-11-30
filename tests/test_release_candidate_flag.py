@@ -77,13 +77,23 @@ def test_init_uv_stops_on_an_invalid_candidate_flag(value):
     assert result.stdout == ""
 
 
-def test_init_uv_does_not_leak_helpers_into_the_caller():
+def test_init_uv_does_not_leak_helpers_into_the_caller(tmp_path):
     command = (
         f'source "{TOOLS_DIRECTORY / "rapids-init-uv"}" || exit $?\n'
         "declare -F | grep -c rapids_init_uv || true\n"
         'printf "%s\\n" "${_rapids_init_uv_status-<unset>}"'
     )
-    result = _run(["/bin/bash", "-c", command], RAPIDS_RELEASE_CANDIDATE="true", PIP_FIND_LINKS="/w/wheelhouse")
+    constraint = tmp_path / "constraints.txt"
+    constraint.write_text("thirdparty==1\n")
+    train = tmp_path / "train.json"
+    train.write_text('{"release_units": [{"artifact_family": "wheel", "packages": ["rapid"], "matrix": {}}]}')
+    result = _run(
+        ["/bin/bash", "-c", command],
+        RAPIDS_RELEASE_CANDIDATE="true",
+        PIP_FIND_LINKS=str(tmp_path),
+        PIP_CONSTRAINT=str(constraint),
+        RAPIDS_RELEASE_CANDIDATE_TRAIN_FILE=str(train),
+    )
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["0", "<unset>"]

@@ -42,5 +42,6 @@ jobs:
           done
       - name: Run pytest
         run: |
-          pip install pytest
+          # rapids-init-uv tests run real uv resolutions; keep this in step with UV_VER in rapidsai/ci-imgs versions.yaml.
+          pip install pytest uv==0.13.7
           pytest tests

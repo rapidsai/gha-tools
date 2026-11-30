@@ -3,14 +3,50 @@
 # Source this helper to opt in to RAPIDS uv defaults. It never installs uv.
 # Explicit UV_* settings take precedence over the pip-compatible defaults.
 #
-# Release-candidate builds (RAPIDS_RELEASE_CANDIDATE=true or RAPIDS_BUILD_TYPE=release-candidate) resolve RAPIDS
-# packages only from the train's wheelhouse, as pip does there: they need find-links, get no default nightly index,
-# and refuse any public RAPIDS index.
+# Release-candidate builds (RAPIDS_RELEASE_CANDIDATE=true or RAPIDS_BUILD_TYPE=release-candidate) resolve train-owned
+# packages only from the train's wheelhouse. They need the wheelhouse (find-links), the train's constraints and the
+# release train file, get no default nightly index, and refuse any public RAPIDS index.
+#
+# uv has no per-package index setting in its pip interface, and with find-links it takes the best version across all
+# sources, so a newer public release of a train-owned package would win over the wheelhouse. Candidate builds therefore
+# put a local index first that lists every train-owned wheel name with no files, and use the first-index strategy: uv
+# then never asks a later index (PyPI) for those names, so they resolve from find-links or an explicit file URL
+# constraint, or fail. Every other name is absent from that index and resolves from the configured indexes as before.
 #
 
 _rapids_init_uv_fail() {
     echo "rapids-init-uv: $*" >&2
     return 1
+}
+
+# Prints the normalized train-owned wheel names: each wheel unit's packages, bare and with each of the train's
+# CUDA-major suffixes, as the release planner names them when it leaves them out of the train's constraints.
+_rapids_init_uv_train_wheel_names() {
+    local train="$1" names name
+    # shellcheck disable=SC2016 # jq program, not a shell expansion
+    names="$(jq -r '
+        [.release_units[] | select(.artifact_family == "wheel")] as $units
+        | [$units[] | (.matrix.cuda // [])[] | split(".")[0]
+            | if test("^[0-9]+$") then . else error("invalid CUDA version \(.)") end] | unique as $cuda
+        | [$units[] | .packages[] | ascii_downcase | gsub("[-_.]+"; "-")
+            | if test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$") then . else error("invalid wheel package name \(.)") end]
+        | [.[] as $name | $name, ($cuda[] | "\($name)-cu\(.)")]
+        | unique[]
+    ' "${train}" 2>&1)" || {
+        _rapids_init_uv_fail "cannot read the release train ${train}: ${names}"
+        return 1
+    }
+    if [[ -z "${names}" ]]; then
+        _rapids_init_uv_fail "the release train ${train} names no wheel packages, so none can be kept off the indexes"
+        return 1
+    fi
+    while IFS= read -r name; do
+        if [[ ! "${name}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+            _rapids_init_uv_fail "the release train ${train} has an invalid wheel package name: ${name}"
+            return 1
+        fi
+    done <<<"${names}"
+    echo "${names}"
 }
 
 _rapids_init_uv() {
@@ -57,6 +93,72 @@ _rapids_init_uv() {
         return 1
     fi
 
+    local constraint="${UV_CONSTRAINT:-${PIP_CONSTRAINT:-}}"
+    if [[ "${candidate}" == "true" ]]; then
+        # The wheelhouse is local; a remote find-links page would be one more source of train-owned wheels.
+        local -a wheelhouses
+        IFS=, read -r -a wheelhouses <<<"${find_links}"
+        local wheelhouse
+        for wheelhouse in "${wheelhouses[@]}"; do
+            if [[ "${wheelhouse#file://}" != /* || ! -d "${wheelhouse#file://}" ]]; then
+                _rapids_init_uv_fail "candidate find-links location ${wheelhouse} is not a local directory"
+                return 1
+            fi
+        done
+        if [[ -z "${constraint}" ]]; then
+            _rapids_init_uv_fail "candidate wheel builds need PIP_CONSTRAINT or UV_CONSTRAINT to name the train's constraints"
+            return 1
+        fi
+        local -a constraint_files
+        read -r -d '' -a constraint_files <<<"${constraint}" || true
+        local constraint_file
+        for constraint_file in "${constraint_files[@]}"; do
+            if [[ ! -s "${constraint_file}" ]]; then
+                _rapids_init_uv_fail "candidate constraints file ${constraint_file} is missing or empty"
+                return 1
+            fi
+        done
+        # Indexes named by UV_INDEX or UV_DEFAULT_INDEX would outrank the local index that keeps train-owned names off
+        # the public indexes, and any other strategy lets every index offer every name.
+        if [[ -n "${UV_INDEX:-}" || -n "${UV_DEFAULT_INDEX:-}" ]]; then
+            _rapids_init_uv_fail "candidate wheel builds must not set UV_INDEX or UV_DEFAULT_INDEX (${UV_INDEX:-} ${UV_DEFAULT_INDEX:-})"
+            return 1
+        fi
+        if [[ -n "${UV_INDEX_STRATEGY:-}" && "${UV_INDEX_STRATEGY}" != "first-index" ]]; then
+            _rapids_init_uv_fail "candidate wheel builds need UV_INDEX_STRATEGY=first-index, not ${UV_INDEX_STRATEGY}"
+            return 1
+        fi
+        if [[ -z "${RAPIDS_RELEASE_CANDIDATE_TRAIN_FILE:-}" ]]; then
+            _rapids_init_uv_fail "candidate wheel builds need RAPIDS_RELEASE_CANDIDATE_TRAIN_FILE to name the train-owned wheel packages"
+            return 1
+        fi
+        local train_names
+        train_names="$(_rapids_init_uv_train_wheel_names "${RAPIDS_RELEASE_CANDIDATE_TRAIN_FILE}")" || return 1
+
+        local blocking_index
+        blocking_index="$(mktemp -d)" || {
+            _rapids_init_uv_fail "cannot create the candidate blocking index"
+            return 1
+        }
+        # UV_EXTRA_INDEX_URL separates URLs with spaces, and the path becomes a file URL without percent-encoding.
+        if [[ ! "${blocking_index}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            rm -rf "${blocking_index}"
+            _rapids_init_uv_fail "temporary directory ${blocking_index} cannot be used as a file URL"
+            return 1
+        fi
+        local name
+        while IFS= read -r name; do
+            if ! { mkdir "${blocking_index}/${name}" \
+                && printf '<!DOCTYPE html>\n<html><body></body></html>\n' >"${blocking_index}/${name}/index.html"; }; then
+                rm -rf "${blocking_index}"
+                _rapids_init_uv_fail "cannot write the candidate blocking index entry for ${name}"
+                return 1
+            fi
+        done <<<"${train_names}"
+        # Extra indexes outrank UV_INDEX_URL, and the first one listed outranks the rest.
+        extra_index_url="file://${blocking_index}${extra_index_url:+ ${extra_index_url}}"
+    fi
+
     if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
         export UV_CONSTRAINT="${UV_CONSTRAINT:-${PIP_CONSTRAINT}}"
     fi
@@ -67,8 +169,12 @@ _rapids_init_uv() {
     if [[ -n "${extra_index_url}" ]]; then
         export UV_EXTRA_INDEX_URL="${extra_index_url}"
     fi
-    # Match pip's version selection across all configured indexes.
-    export UV_INDEX_STRATEGY="${UV_INDEX_STRATEGY:-unsafe-best-match}"
+    if [[ "${candidate}" == "true" ]]; then
+        export UV_INDEX_STRATEGY="first-index"
+    else
+        # Match pip's version selection across all configured indexes.
+        export UV_INDEX_STRATEGY="${UV_INDEX_STRATEGY:-unsafe-best-match}"
+    fi
     export UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-10}"
     export UV_CACHE_DIR="${UV_CACHE_DIR:-${GITHUB_WORKSPACE:-${PWD}}/.cache/uv}"
     # Isolated build environments and the cache may reside on different filesystems.
@@ -77,7 +183,7 @@ _rapids_init_uv() {
 
 _rapids_init_uv
 _rapids_init_uv_status=$?
-unset -f _rapids_init_uv _rapids_init_uv_fail
+unset -f _rapids_init_uv _rapids_init_uv_fail _rapids_init_uv_train_wheel_names
 if [[ "${_rapids_init_uv_status}" -ne 0 ]]; then
     unset _rapids_init_uv_status
     # The exit is reached only when this helper is executed instead of sourced.
