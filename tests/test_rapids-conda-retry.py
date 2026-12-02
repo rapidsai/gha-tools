@@ -85,7 +85,18 @@ def test_retries_on_mamba_5xx_transfer_status():
     process, calls = run_rapids_conda_retry(output, fail_times=1)
     assert process.returncode == 0
     assert calls == 2
-    assert "Retrying, found 'Transfer finalized, status: 5[0-9]{2}' in output..." in process.stderr
+    assert "Retrying, found 'Transfer finalized, status: (403|5[0-9]{2})' in output..." in process.stderr
+
+
+def test_retries_on_mamba_403_transfer_status():
+    output = (
+        "Transfer finalized, status: 403 "
+        "[https://conda.anaconda.org/conda-forge/linux-aarch64/msgpack-python-1.2.4-py312he33898b_1.conda] 5389 bytes"
+    )
+    process, calls = run_rapids_conda_retry(output, fail_times=1)
+    assert process.returncode == 0
+    assert calls == 2
+    assert "Retrying, found 'Transfer finalized, status: (403|5[0-9]{2})' in output..." in process.stderr
 
 
 def test_does_not_retry_on_mamba_4xx_transfer_status():
