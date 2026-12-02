@@ -215,7 +215,7 @@ segfault exit code 139"
                     if [[ "${RAPIDS_CONDA_RETRY_QUIET:-0}" == "1" ]]; then
                         "${condaCmd}" clean --tarballs -y >&2
                     else
-                        ${condaCmd} clean --tarballs -y
+                        "${condaCmd}" clean --tarballs -y
                     fi
                 fi
             fi
@@ -231,7 +231,7 @@ for arg in "$@"; do
    val=${arg##*=}
    if [[ ${opt} == "--help" ]] || [[ ${opt} == "-h" ]]; then
       echo "${condaretry_help}"
-      ${condaCmd} --help
+      "${condaCmd}" --help
       exit $?
    elif [[ ${opt} == "--condaretry_max_retries" ]]; then
       max_retries=${val}
