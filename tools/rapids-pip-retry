@@ -78,10 +78,14 @@ function runPip {
         elif grep -q 'THESE PACKAGES DO NOT MATCH THE HASHES' "${outfile}"; then
             retryingMsg="Retrying, found Hash Mismatch Error in output..."
             needToRetry=1
+        elif grep -q 'ReadTimeoutError' "${outfile}"; then
+            retryingMsg="Retrying, found 'ReadTimeoutError' in output..."
+            needToRetry=1
         else
             rapids-echo-stderr "Exiting, no retryable ${RAPIDS_PIP_EXE} errors detected: \
 error: incomplete-download, \
-THESE PACKAGES DO NOT MATCH THE HASHES"
+THESE PACKAGES DO NOT MATCH THE HASHES, \
+ReadTimeoutError"
         fi
 
         if (( needToRetry == 1 )) && \
