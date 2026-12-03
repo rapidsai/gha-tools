@@ -43,16 +43,17 @@ if [[ -v RAPIDS_MAMBA_RETRY_TIMEOUT ]]; then
 fi
 
 # Rename --mambaretry_... options to --condaretry_...
+args=()
 for arg in "$@"; do
    opt=${arg%%=*}
    val=${arg##*=}
    if [[ ${opt} == "--mambaretry_max_retries" ]]; then
-      args="${args} --condaretry_max_retries=${val}"
+      args+=("--condaretry_max_retries=${val}")
    elif [[ ${opt} == "--mambaretry_sleep_interval" ]]; then
-      args="${args} --condaretry_sleep_interval=${val}"
+      args+=("--condaretry_sleep_interval=${val}")
    else
-      args="${args} ${arg}"
+      args+=("${arg}")
    fi
 done
 
-rapids-conda-retry "$@"
+rapids-conda-retry "${args[@]}"
