@@ -111,3 +111,37 @@ def test_does_not_retry_on_unrelated_error():
     assert process.returncode == 1
     assert calls == 1
     assert "no retryable" in process.stderr
+
+
+def test_mamba_retry_consumes_retry_options_and_preserves_arguments(tmp_path):
+    fake_mamba = tmp_path / "fake-mamba"
+    fake_mamba.write_text(
+        "#!/bin/bash\n"
+        'if [[ $# -ne 4 || $1 != install || $2 != -p || $3 != "/tmp/env with spaces" || $4 != example ]]; then\n'
+        '    printf "Unexpected Mamba arguments: <%s>\\n" "$@" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+    )
+    fake_mamba.chmod(0o700)
+
+    result = subprocess.run(
+        [
+            path.join(TOOLS_DIR, "rapids-mamba-retry"),
+            "--mambaretry_max_retries=0",
+            "--mambaretry_sleep_interval=0",
+            "install",
+            "-p",
+            "/tmp/env with spaces",
+            "example",
+        ],
+        env={
+            **os.environ,
+            "PATH": f"{TOOLS_DIR}:{os.environ['PATH']}",
+            "RAPIDS_MAMBA_BIN": str(fake_mamba),
+        },
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
