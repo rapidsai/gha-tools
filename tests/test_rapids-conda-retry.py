@@ -19,7 +19,7 @@ exit 0
 """
 
 
-def run_rapids_conda_retry(fail_output, fail_times):
+def run_rapids_conda_retry(fail_output, fail_times, extra_env=None):
     with tempfile.TemporaryDirectory() as d:
         fake_conda = path.join(d, "fake-conda")
         count_file = path.join(d, "count")
@@ -33,9 +33,11 @@ def run_rapids_conda_retry(fail_output, fail_times):
             "RAPIDS_CONDA_EXE": fake_conda,
             "RAPIDS_CONDA_RETRY_MAX": "2",
             "RAPIDS_CONDA_RETRY_SLEEP": "0",
+            "RAPIDS_CONDA_RETRY_404_SLEEP": "0",
             "COUNT_FILE": count_file,
             "FAIL_TIMES": str(fail_times),
             "FAIL_OUTPUT": fail_output,
+            **(extra_env or {}),
         }
         process = subprocess.run(
             [path.join(TOOLS_DIR, "rapids-conda-retry"), "install", "pkg"],
@@ -99,8 +101,58 @@ def test_retries_on_mamba_403_transfer_status():
     assert "Retrying, found 'Transfer finalized, status: (403|5[0-9]{2})' in output..." in process.stderr
 
 
-def test_does_not_retry_on_mamba_4xx_transfer_status():
+@pytest.mark.parametrize(
+    "package",
+    [
+        "noarch/filelock-4.4.1-pyh5ded981_0.conda",
+        "linux-64/zstd-1.5.6-ha6fb4c9_0.tar.bz2",
+    ],
+)
+def test_retries_on_mamba_package_404_transfer_status(package):
+    output = (
+        "critical libmamba Transfer finalized, status: 404 "
+        f"[https://conda.anaconda.org/conda-forge/{package}] 1714 bytes"
+    )
+    process, calls = run_rapids_conda_retry(output, fail_times=1)
+    assert process.returncode == 0
+    assert calls == 2
+    assert "Retrying, found 'Transfer finalized, status: 404' for a package file in output..." in process.stderr
+
+
+def test_package_404_uses_its_own_sleep_interval():
+    output = (
+        "critical libmamba Transfer finalized, status: 404 "
+        "[https://conda.anaconda.org/conda-forge/noarch/filelock-4.4.1-pyh5ded981_0.conda] 1714 bytes"
+    )
+    process, calls = run_rapids_conda_retry(output, fail_times=1, extra_env={"RAPIDS_CONDA_RETRY_404_SLEEP": "1"})
+    assert process.returncode == 0
+    assert calls == 2
+    assert "sleeping for 1 seconds" in process.stderr
+
+
+def test_gives_up_after_max_retries_on_package_404():
+    output = (
+        "critical libmamba Transfer finalized, status: 404 "
+        "[https://conda.anaconda.org/conda-forge/noarch/filelock-4.4.1-pyh5ded981_0.conda] 1714 bytes"
+    )
+    process, calls = run_rapids_conda_retry(output, fail_times=100)
+    assert process.returncode == 1
+    assert calls == 3
+    assert "reached max retries" in process.stderr
+
+
+def test_does_not_retry_on_mamba_repodata_404_transfer_status():
     output = "Transfer finalized, status: 404 [https://conda.anaconda.org/x/noarch/repodata.json] 19 bytes"
+    process, calls = run_rapids_conda_retry(output, fail_times=1)
+    assert process.returncode == 1
+    assert calls == 1
+
+
+def test_does_not_retry_on_mamba_package_4xx_other_than_404_403():
+    output = (
+        "Transfer finalized, status: 401 "
+        "[https://conda.anaconda.org/conda-forge/noarch/filelock-4.4.1-pyh5ded981_0.conda] 19 bytes"
+    )
     process, calls = run_rapids_conda_retry(output, fail_times=1)
     assert process.returncode == 1
     assert calls == 1
