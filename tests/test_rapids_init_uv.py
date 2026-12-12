@@ -15,7 +15,25 @@ import pytest
 
 TOOLS_DIRECTORY = Path(__file__).resolve().parents[1] / "tools"
 NIGHTLY_INDEX = "https://pypi.anaconda.org/rapidsai-wheels-nightly/simple"
-UV_NAMES = ("UV_FIND_LINKS", "UV_EXTRA_INDEX_URL", "UV_INDEX_URL", "UV_CONSTRAINT", "UV_INDEX_STRATEGY")
+UV_NAMES = (
+    "UV_FIND_LINKS",
+    "UV_EXTRA_INDEX_URL",
+    "UV_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_CONSTRAINT",
+    "UV_INDEX_STRATEGY",
+)
+# What shared-actions package-escrow-proxy/start.sh exports: one snapshot's PEP 503 index on 127.0.0.1, set for both pip
+# and uv, with every extra index cleared.
+SNAPSHOT = "5ca49fa907fa8f6b4cf5a6b9e5bdd5429adb743e646e58eda398323ea9a2af3b"
+ESCROW_INDEX = f"http://127.0.0.1:41205/pypi/{SNAPSHOT}/simple"
+ESCROW = {
+    "PACKAGE_ESCROW_SNAPSHOT": SNAPSHOT,
+    "UV_DEFAULT_INDEX": ESCROW_INDEX,
+    "PIP_INDEX_URL": ESCROW_INDEX,
+    "UV_EXTRA_INDEX_URL": "",
+    "PIP_EXTRA_INDEX_URL": "",
+}
 # The release train's wheel units. Package names are given as rapids-metadata lists them; wheels carry a CUDA suffix.
 TRAIN = {
     "release_units": [
@@ -207,15 +225,38 @@ def test_candidate_blocking_index_tolerates_names_that_already_carry_a_cuda_suff
             "invalid CUDA version",
         ),
         ({"UV_INDEX_STRATEGY": "unsafe-best-match"}, "need UV_INDEX_STRATEGY=first-index"),
-        ({"UV_INDEX": "https://pypi.org/simple"}, "must not set UV_INDEX or UV_DEFAULT_INDEX"),
-        ({"UV_DEFAULT_INDEX": "https://pypi.org/simple"}, "must not set UV_INDEX or UV_DEFAULT_INDEX"),
+        ({"UV_INDEX": "https://pypi.org/simple"}, "must not set UV_INDEX"),
+        ({"UV_DEFAULT_INDEX": "https://pypi.org/simple"}, "PACKAGE_ESCROW_SNAPSHOT is not a snapshot id"),
+        # The package escrow proxy's index is the only UV_DEFAULT_INDEX a candidate may carry, and only its own.
+        ({**ESCROW, "UV_INDEX": ESCROW_INDEX}, "must not set UV_INDEX"),
+        ({**ESCROW, "PACKAGE_ESCROW_SNAPSHOT": None}, "PACKAGE_ESCROW_SNAPSHOT is not a snapshot id"),
+        ({**ESCROW, "PACKAGE_ESCROW_SNAPSHOT": ""}, "PACKAGE_ESCROW_SNAPSHOT is not a snapshot id"),
+        ({**ESCROW, "PACKAGE_ESCROW_SNAPSHOT": SNAPSHOT.upper()}, "PACKAGE_ESCROW_SNAPSHOT is not a snapshot id"),
+        ({**ESCROW, "PACKAGE_ESCROW_SNAPSHOT": SNAPSHOT[:-1]}, "PACKAGE_ESCROW_SNAPSHOT is not a snapshot id"),
+        ({**ESCROW, "PACKAGE_ESCROW_SNAPSHOT": "a" * 64}, "is not the package escrow proxy's index"),
+        (
+            {**ESCROW, "UV_DEFAULT_INDEX": f"http://pypi.example:41205/pypi/{SNAPSHOT}/simple"},
+            "is not the package escrow proxy's index",
+        ),
+        (
+            {**ESCROW, "UV_DEFAULT_INDEX": f"https://127.0.0.1:41205/pypi/{SNAPSHOT}/simple"},
+            "is not the package escrow proxy's index",
+        ),
+        (
+            {**ESCROW, "UV_DEFAULT_INDEX": f"http://127.0.0.1:41205/pypi/{SNAPSHOT}/simple/../../x"},
+            "is not the package escrow proxy's index",
+        ),
+        ({**ESCROW, "PIP_INDEX_URL": "https://pypi.org/simple"}, "differs from the package escrow index"),
+        ({**ESCROW, "UV_INDEX_URL": "https://pypi.org/simple"}, "differs from the package escrow index"),
+        ({**ESCROW, "UV_EXTRA_INDEX_URL": "https://pypi.org/simple"}, "must not add an index to the package escrow"),
+        ({**ESCROW, "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple"}, "must not add an index to the package escrow"),
     ],
 )
 def test_candidate_refuses_incomplete_or_unsafe_inputs(tmp_path, candidate_inputs, updates, message):
     inputs = _inputs(candidate_inputs)
     for key, value in updates.items():
         if value is None:
-            inputs.pop(key)
+            inputs.pop(key, None)
         elif value == "@empty":
             empty = tmp_path / "empty.txt"
             empty.touch()
@@ -234,6 +275,28 @@ def test_candidate_refuses_incomplete_or_unsafe_inputs(tmp_path, candidate_input
     # Nothing was exported and no blocking index was written.
     assert result.stdout == ""
     assert list(Path(inputs["TMPDIR"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("index", [ESCROW_INDEX, f"{ESCROW_INDEX}/"])
+def test_candidate_resolves_from_the_package_escrow_index(candidate_inputs, index):
+    # cudf's java rows in candidate build 48895872580 stopped here: the escrow proxy sets UV_DEFAULT_INDEX, and the
+    # guard refused every UV_DEFAULT_INDEX.
+    exported = _exported(
+        _source_init_uv(
+            RAPIDS_RELEASE_CANDIDATE="true",
+            **_inputs(candidate_inputs, **{**ESCROW, "UV_DEFAULT_INDEX": index, "PIP_INDEX_URL": index}),
+        )
+    )
+
+    # The escrow becomes the one index uv falls back to, set one way only, and the local index that hides train-owned
+    # names stays first and alone among the extra indexes, so nothing public is added beside the escrow.
+    assert exported["UV_INDEX_URL"] == index
+    assert exported["UV_DEFAULT_INDEX"] == "<unset>"
+    blocking_index = exported["UV_EXTRA_INDEX_URL"]
+    assert blocking_index.startswith("file://") and " " not in blocking_index
+    assert exported["UV_INDEX_STRATEGY"] == "first-index"
+    assert exported["UV_FIND_LINKS"] == candidate_inputs["PIP_FIND_LINKS"]
+    assert exported["UV_CONSTRAINT"] == candidate_inputs["PIP_CONSTRAINT"]
 
 
 def test_non_candidate_maps_find_links_and_keeps_the_nightly_default():
