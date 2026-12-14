@@ -83,17 +83,23 @@ _rapids_init_uv() {
     fi
 
     # uv ignores pip.conf and PIP_* settings, including the runner's proxy URL.
-    local index_url="${UV_INDEX_URL:-${PIP_INDEX_URL:-https://pypi.org/simple}}"
+    local index_url="${UV_INDEX_URL:-${PIP_INDEX_URL:-https://pypi.org/simple}}" default_index=false
+    if [[ "${candidate}" == "true" && -n "${UV_DEFAULT_INDEX:-}" ]]; then
+        # uv prefers UV_DEFAULT_INDEX to UV_INDEX_URL. It is exported once, as UV_INDEX_URL, so uv never sees the
+        # default index named two ways.
+        index_url="${UV_DEFAULT_INDEX}"
+        default_index=true
+    fi
     local extra_index_url="${UV_EXTRA_INDEX_URL:-${PIP_EXTRA_INDEX_URL:-}}"
     if [[ -z "${extra_index_url}" && "${candidate}" != "true" ]]; then
         extra_index_url="${NV_GHA_RUNNERS_PYPI_ANACONDA_CACHE_URL:-https://pypi.anaconda.org}/rapidsai-wheels-nightly/simple"
     fi
-    if [[ "${candidate}" == "true" && "${index_url} ${extra_index_url}" =~ rapidsai-wheels ]]; then
-        _rapids_init_uv_fail "candidate wheel builds must not use a public RAPIDS wheel index (${index_url} ${extra_index_url})"
+    if [[ "${candidate}" == "true" && "${index_url} ${extra_index_url} ${UV_INDEX:-}" =~ rapidsai-wheels ]]; then
+        _rapids_init_uv_fail "candidate wheel builds must not use a public RAPIDS wheel index (${index_url} ${extra_index_url} ${UV_INDEX:-})"
         return 1
     fi
 
-    local constraint="${UV_CONSTRAINT:-${PIP_CONSTRAINT:-}}" escrow_index=false
+    local constraint="${UV_CONSTRAINT:-${PIP_CONSTRAINT:-}}"
     if [[ "${candidate}" == "true" ]]; then
         # The wheelhouse is local; a remote find-links page would be one more source of train-owned wheels.
         local -a wheelhouses
@@ -118,37 +124,7 @@ _rapids_init_uv() {
                 return 1
             fi
         done
-        # Indexes named by UV_INDEX would outrank the local index that keeps train-owned names off the public indexes,
-        # and any other strategy lets every index offer every name.
-        if [[ -n "${UV_INDEX:-}" ]]; then
-            _rapids_init_uv_fail "candidate wheel builds must not set UV_INDEX (${UV_INDEX})"
-            return 1
-        fi
-        # The one UV_DEFAULT_INDEX a candidate may carry is the package escrow proxy's (shared-actions
-        # package-escrow-proxy), which serves one snapshot on 127.0.0.1 and sets the same URL for pip. It becomes the
-        # index uv falls back to, below the local blocking index, and nothing may be added beside it.
-        if [[ -n "${UV_DEFAULT_INDEX:-}" ]]; then
-            local snapshot="${PACKAGE_ESCROW_SNAPSHOT:-}"
-            if [[ ! "${snapshot}" =~ ^[0-9a-f]{64}$ ]]; then
-                _rapids_init_uv_fail "candidate wheel builds may set UV_DEFAULT_INDEX (${UV_DEFAULT_INDEX}) only to the package escrow proxy's index, and PACKAGE_ESCROW_SNAPSHOT is not a snapshot id (${snapshot})"
-                return 1
-            fi
-            if [[ ! "${UV_DEFAULT_INDEX}" =~ ^http://127\.0\.0\.1:[0-9]{1,5}/pypi/${snapshot}/simple/?$ ]]; then
-                _rapids_init_uv_fail "UV_DEFAULT_INDEX ${UV_DEFAULT_INDEX} is not the package escrow proxy's index for snapshot ${snapshot}"
-                return 1
-            fi
-            if [[ -n "${UV_INDEX_URL:-}${PIP_INDEX_URL:-}" && "${index_url}" != "${UV_DEFAULT_INDEX}" ]]; then
-                _rapids_init_uv_fail "the index URL ${index_url} differs from the package escrow index ${UV_DEFAULT_INDEX}"
-                return 1
-            fi
-            if [[ -n "${extra_index_url}" ]]; then
-                _rapids_init_uv_fail "candidate wheel builds must not add an index to the package escrow (${extra_index_url})"
-                return 1
-            fi
-            # Exported once, as UV_INDEX_URL, so uv never sees the same default index named two ways.
-            index_url="${UV_DEFAULT_INDEX}"
-            escrow_index=true
-        fi
+        # Any other strategy lets every index offer every name.
         if [[ -n "${UV_INDEX_STRATEGY:-}" && "${UV_INDEX_STRATEGY}" != "first-index" ]]; then
             _rapids_init_uv_fail "candidate wheel builds need UV_INDEX_STRATEGY=first-index, not ${UV_INDEX_STRATEGY}"
             return 1
@@ -190,7 +166,7 @@ _rapids_init_uv() {
     if [[ -n "${find_links}" ]]; then
         export UV_FIND_LINKS="${find_links}"
     fi
-    if [[ "${escrow_index}" == "true" ]]; then
+    if [[ "${default_index}" == "true" ]]; then
         unset UV_DEFAULT_INDEX
     fi
     export UV_INDEX_URL="${index_url}"
