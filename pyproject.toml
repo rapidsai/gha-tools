@@ -14,10 +14,18 @@ select = [
     # numpy
     "NPY",
     # flake8-bugbear
-    "B"
+    "B",
+    # flake8-bandit
+    "S"
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"tests/*.py" = [
+    # Pytest assertions and fixed subprocess test harnesses are intentional.
+    "S101",
+    "S603",
+    "S607"
+]
 "tests/test_rapids-check-pr-job-dependencies.py" = [
     # (pycodstyle) line too long
     "E501"
