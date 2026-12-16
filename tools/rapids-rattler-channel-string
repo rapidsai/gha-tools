@@ -12,6 +12,11 @@
 #                        it is expected to hold a bash array with additional conda channels (omitting the '--channel ' prefix).
 #                        Each of these is PREPENDED to the output in `RATTLER_CHANNELS`.
 #
+# Release-candidate builds (see `rapids-is-release-candidate`) use no public RAPIDS channel. They require
+# `RAPIDS_CANDIDATE_CONDA_CHANNEL`, the train's frozen local channel that shared-actions release-candidate-dependencies
+# indexes and exports when `prepare-conda-channel` is true, and put it ahead of every other channel unless it is
+# already in `RAPIDS_PREPENDED_CONDA_CHANNELS`. Without it a candidate build would resolve from conda-forge alone.
+#
 # Usage:
 #
 #   # standard usage
@@ -33,27 +38,74 @@
 #     "${RATTLER_CHANNELS[@]}"
 #
 
-RAPIDS_CHANNEL="rapidsai-nightly"
+# Sets RAPIDS_CHANNEL and the prepended channels. Candidate dependencies come only from the frozen local candidate
+# channel and conda-forge. They must not resolve from either public RAPIDS channel. Candidate workflows also run
+# projects' scripts as nightly builds marked RAPIDS_RELEASE_CANDIDATE=true.
+_rattler_channels() {
+  local candidate_status=0 candidate_message candidate_channel candidate_path error="" channel listed=false
+  RAPIDS_CHANNEL="rapidsai-nightly"
+  # Status 0 is a candidate, 1 is not; anything else is an invalid RAPIDS_RELEASE_CANDIDATE, which must stop the
+  # build rather than silently become a nightly one.
+  candidate_message="$(rapids-is-release-candidate 2>&1)" || candidate_status=$?
+  if [[ "${candidate_status}" -gt 1 ]]; then
+    echo "${candidate_message}" >&2
+    return 1
+  fi
+  if [[ "${candidate_status}" -eq 0 ]]; then
+    RAPIDS_CHANNEL=""
+    candidate_channel="${RAPIDS_CANDIDATE_CONDA_CHANNEL:-}"
+    if [[ -z "${candidate_channel}" ]]; then
+      error="candidate builds need RAPIDS_CANDIDATE_CONDA_CHANNEL to name the train's frozen local Conda channel (shared-actions release-candidate-dependencies with prepare-conda-channel: true); without it the build would resolve from conda-forge alone"
+    else
+      candidate_path="${candidate_channel#file://}"
+      candidate_path="${candidate_path%/}"
+      # conda index always writes noarch/repodata.json; without it the channel would offer nothing.
+      if [[ "${candidate_path}" != /* || ! -f "${candidate_path}/noarch/repodata.json" ]]; then
+        error="RAPIDS_CANDIDATE_CONDA_CHANNEL ${candidate_channel} is not an indexed local Conda channel (no noarch/repodata.json)"
+      fi
+    fi
+    if [[ -n "${error}" ]]; then
+      echo "rapids-rattler-channel-string: ${error}" >&2
+      return 1
+    fi
+  elif rapids-is-release-build; then
+    RAPIDS_CHANNEL="rapidsai"
+  fi
 
-# Candidate dependencies come only from the frozen local candidate channel and
-# conda-forge. They must not resolve from either public RAPIDS channel.
-if [[ "${RAPIDS_BUILD_TYPE:-}" == "release-candidate" ]]; then
-  RAPIDS_CHANNEL=""
-elif rapids-is-release-build; then
-  RAPIDS_CHANNEL="rapidsai"
+  # Process extra channels, prepended to work with strict channel priority.
+  #
+  # This is here, for example, to support customizations in CI like
+  # "download these packages from another source and ensure they're used".
+  #
+  channels=()
+  if [[ -n "${RAPIDS_PREPENDED_CONDA_CHANNELS:-}" ]]; then
+    channels+=("${RAPIDS_PREPENDED_CONDA_CHANNELS[@]}");
+  fi
+  if [[ "${candidate_status}" -eq 0 ]]; then
+    for channel in "${channels[@]}"; do
+      channel="${channel#file://}"
+      if [[ "${channel%/}" == "${candidate_path}" ]]; then
+        listed=true
+      fi
+    done
+    if [[ "${listed}" != "true" ]]; then
+      channels=("${candidate_channel}" "${channels[@]}")
+    fi
+  fi
+}
+
+_rattler_channels
+_rattler_channels_status=$?
+unset -f _rattler_channels
+if [[ "${_rattler_channels_status}" -ne 0 ]]; then
+  unset _rattler_channels_status
+  # The exit is reached only when this script is executed instead of sourced.
+  # shellcheck disable=SC2317
+  return 1 2>/dev/null || exit 1
 fi
+unset _rattler_channels_status
 
 CHANNEL_PRIORITY="strict"
-
-# Process extra channels, prepended to work with strict channel priority.
-#
-# This is here, for example, to support customizations in CI like
-# "download these packages from another source and ensure they're used".
-#
-channels=()
-if [[ -n "${RAPIDS_PREPENDED_CONDA_CHANNELS:-}" ]]; then
-  channels+=("${RAPIDS_PREPENDED_CONDA_CHANNELS[@]}");
-fi
 
 channels+=("$RAPIDS_CHANNEL" "conda-forge")
 
