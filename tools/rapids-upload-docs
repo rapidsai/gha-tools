@@ -142,5 +142,23 @@ copy_docs_to_s3() {
   echo "docs-preview-urls=${PREVIEW_URLS}" >> "${GITHUB_OUTPUT}"
 }
 
+# Stage each project's HTML in a fixed workspace folder so the workflow can upload it
+# as a GitHub Actions artifact for the Read the Docs PR preview
+# (rapidsai/build-planning#201).
+stage_docs_preview() {
+  local PROJECT_DIR PROJECT
+  local PREVIEW_DIR="${GITHUB_WORKSPACE}/docs-preview"
+
+  for PROJECT_DIR in "${RAPIDS_DOCS_DIR}"/*; do
+    [[ -d "${PROJECT_DIR}/html" ]] || continue
+    PROJECT=$(basename "${PROJECT_DIR}")
+    mkdir -p "${PREVIEW_DIR}/${PROJECT}"
+    cp -r "${PROJECT_DIR}/html/." "${PREVIEW_DIR}/${PROJECT}/"
+  done
+}
+
 checks
+if [[ "${RAPIDS_BUILD_TYPE}" == "pull-request" ]]; then
+  stage_docs_preview
+fi
 copy_docs_to_s3
