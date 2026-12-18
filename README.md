@@ -42,6 +42,7 @@ This project contains some scripts for managing CI artifacts.
 * `rapids-upload-to-anaconda-github`: downloads conda packages from GitHub Actions artifact store and uploads conda channels on anaconda.org
 * `rapids-wheels-anaconda-github`: downloads wheels from GitHub Actions artifact store and uploads them to the RAPIDS nightly index at https://pypi.anaconda.org/rapidsai-wheels-nightly/simple/
 * `rapids-artifact-name`: takes a package type and generates an artifact name (e.g. `conda_cpp librmm rmm --cuda 12.8` -> `rmm_conda_cpp_librmm_amd64_cu12`)
+  * the `logs` type names a job's logs artifact, using the job ID so every job's name is unique (e.g. `logs conda-cpp-build rmm --cuda 12.8 --job-id 123` -> `rmm_logs_conda-cpp-build_x86_64_cu12_job123`)
 
 It also contains some scripts for working with CI artifacts on `downloads.rapids.ai`.
 
