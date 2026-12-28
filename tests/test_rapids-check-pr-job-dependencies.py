@@ -207,6 +207,52 @@ TOOLS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "too
             "pr-builder depends on all other jobs.\n",
             0,
         ),
+        (
+            dedent(
+                """\
+                jobs:
+                    pr-builder:
+                        runs-on: ubuntu-latest
+                    job1:
+                    job2:
+                """
+            ),
+            None,
+            dedent(
+                """\
+                'pr-builder' job is missing the following dependent jobs:
+                  - job1
+                  - job2
+
+                Update '{filename}' to include these missing jobs for 'pr-builder'.
+                Alternatively, you may ignore these jobs by passing them as an argument to this script.
+                """
+            ),
+            1,
+        ),
+        (
+            dedent(
+                """\
+                jobs:
+                    pr-builder:
+                        needs:
+                    job1:
+                    job2:
+                """
+            ),
+            None,
+            dedent(
+                """\
+                'pr-builder' job is missing the following dependent jobs:
+                  - job1
+                  - job2
+
+                Update '{filename}' to include these missing jobs for 'pr-builder'.
+                Alternatively, you may ignore these jobs by passing them as an argument to this script.
+                """
+            ),
+            1,
+        ),
     ],
 )
 def test_rapids_check_pr_job_dependencies(
